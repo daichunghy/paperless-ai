@@ -58,6 +58,27 @@ interface Names {
   libraries: Map<number, string>;
 }
 
+/** Archive metadata may also carry null placeholders or incomplete legacy entries. */
+function selectOptionEntries(raw: unknown): [string, string][] {
+  if (!Array.isArray(raw)) return [];
+  const entries: [string, string][] = [];
+  for (const option of raw as unknown[]) {
+    if (typeof option === 'string') {
+      entries.push([option, option]);
+    } else if (
+      option != null &&
+      typeof option === 'object' &&
+      'id' in option &&
+      'label' in option &&
+      (typeof option.id === 'string' || typeof option.id === 'number') &&
+      typeof option.label === 'string'
+    ) {
+      entries.push([String(option.id), option.label]);
+    }
+  }
+  return entries;
+}
+
 async function namesFor(t: Pick<ToolContext, 'ctx' | 'scope'>): Promise<Names> {
   const out: Names = { tags: new Map(), correspondents: new Map(), documentTypes: new Map(), customFields: new Map(), libraries: new Map() };
   for (const lib of await t.ctx.backend(t.scope).metadataScopes()) {
@@ -66,7 +87,7 @@ async function namesFor(t: Pick<ToolContext, 'ctx' | 'scope'>): Promise<Names> {
     for (const x of meta.correspondents) out.correspondents.set(x.id, x.name);
     for (const x of meta.documentTypes) out.documentTypes.set(x.id, x.name);
     for (const f of meta.customFields) {
-      const options = new Map((f.extra_data?.select_options ?? []).map((o) => (typeof o === 'string' ? [o, o] : [String(o.id), o.label]) as [string, string]));
+      const options = new Map(selectOptionEntries(f.extra_data?.select_options));
       out.customFields.set(f.id, { name: f.name, data_type: f.data_type, options });
     }
   }
@@ -226,6 +247,7 @@ export const TOOLS: ToolDef[] = [
         const meta = await t.ctx.metadata(lib).snapshot();
         for (const x of meta[kinds[a.kind]] as { id: number; name: string; document_count?: number; data_type?: string; extra_data?: { select_options?: (string | { id: string; label: string })[]; default_currency?: string | null } | null }[]) {
           if (want && !x.name.toLowerCase().includes(want)) continue;
+          const options = a.kind === 'custom_fields' ? selectOptionEntries(x.extra_data?.select_options) : [];
           items.push({
             id: x.id,
             name: x.name,
@@ -233,7 +255,7 @@ export const TOOLS: ToolDef[] = [
             ...(a.kind === 'custom_fields'
               ? {
                   type: x.data_type,
-                  ...(x.extra_data?.select_options?.length ? { options: x.extra_data.select_options.map((o) => (typeof o === 'string' ? o : o.label)) } : {}),
+                  ...(options.length ? { options: options.map(([, label]) => label) } : {}),
                   ...(x.extra_data?.default_currency ? { currency: x.extra_data.default_currency } : {}),
                 }
               : {}),
